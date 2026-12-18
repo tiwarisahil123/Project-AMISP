@@ -877,150 +877,132 @@ def load_hes(db: sqlite3.Connection) -> int:
     return total_count
 
 
-def find_hes_billing_source() -> tuple[str, Path] | tuple[None, None]:
-    """Find the HES Billing export without confusing it with the HES communication workbook.
-
-    Priority:
-      1) Explicit HES Billing / Billing workbook (including .xlsb)
-      2) Explicit HES Billing / Billing / Schedule ZIP containing CSVs with an MSN header
-      3) Schedule-named workbook
-    A generic workbook whose name only contains "HES" is deliberately excluded.
-    """
-    all_files = [p for p in INPUT_DIR.rglob("*") if p.is_file()]
-
-    # Never treat the ordinary HES communication workbook (e.g. "HES 11 Dec.xlsx")
-    # as the HES Billing source just because its filename contains "HES".
-    billing_workbooks = [
-        p for p in all_files
-        if p.suffix.lower() in {".xlsb", ".xlsx", ".xlsm"}
-        and ("billing" in p.name.lower() or "schedule" in p.name.lower())
-    ]
-    if billing_workbooks:
-        def workbook_priority(path: Path) -> tuple[int, str]:
-            name = path.name.lower()
-            if "hes billing" in name or "billing data" in name:
-                priority = 0
-            elif "billing" in name:
-                priority = 1
-            else:
-                priority = 2  # Schedule-named workbook
-            return priority, name
-
-        selected = sorted(billing_workbooks, key=workbook_priority)[0]
-        return "workbook", selected
-
-    archives = [
-        p for p in all_files
-        if p.suffix.lower() == ".zip"
-        and any(tag in p.name.lower() for tag in ("hes", "billing", "schedule"))
-    ]
-    # Prefer explicitly named billing archives, then schedule archives.
-    archives.sort(key=lambda p: (
-        0 if "hes billing" in p.name.lower() or "billing" in p.name.lower()
-        else 1 if "schedule" in p.name.lower()
-        else 2,
-        p.name.lower(),
-    ))
-    for archive_path in archives:
-        try:
-            with zipfile.ZipFile(archive_path, "r") as archive:
-                for member in archive.namelist():
-                    if not member.lower().endswith(".csv") or member.endswith("/"):
-                        continue
-                    # The ZIP may contain generic names such as _file_1.csv.
-                    # Therefore identify the export by its actual CSV header.
-                    with archive.open(member, "r") as raw:
-                        sample = raw.read(8192).decode("utf-8-sig", errors="replace")
-                    first_line = sample.splitlines()[0] if sample.splitlines() else ""
-                    headers = next(csv.reader([first_line]), [])
-                    if any(clean_header(h) == "msn" for h in headers):
-                        return "zip", archive_path
-        except (zipfile.BadZipFile, OSError, IndexError):
+def find_hes_billing_sources() -> list[tuple[str, Path]]:
+    """Return all explicitly uploaded HES Billing / Schedule sources."""
+    found: list[tuple[str, Path]] = []
+    for path in sorted(INPUT_DIR.rglob("*"), key=lambda p: p.name.lower()):
+        if not path.is_file():
             continue
-
-    return None, None
+        name = path.name.lower()
+        suffix = path.suffix.lower()
+        if "hes billing" not in name and "schedule" not in name:
+            continue
+        if suffix in {".xlsx", ".xlsm", ".xlsb"}:
+            found.append(("workbook", path))
+        elif suffix == ".csv":
+            found.append(("csv", path))
+        elif suffix == ".zip":
+            found.append(("zip", path))
+    return found
 
 
 def load_hes_billing(db: sqlite3.Connection) -> int:
-    """Load unique MSNs from an HES Billing workbook or a ZIP containing CSV files."""
-    source_type, source_path = find_hes_billing_source()
-    if not source_path:
+    """Load and combine MSNs from every uploaded HES Billing workbook, CSV and ZIP."""
+    sources = find_hes_billing_sources()
+    if not sources:
         log("[WARNING] HES Billing source not found in Input; status will be 'HES Billing Source Not Found'.")
         return 0
 
-    log(f"[HES BILLING] Reading {source_type}: {source_path.name}")
     db.execute("DELETE FROM hes_billing_meta")
     db.execute("INSERT INTO hes_billing_meta(source_found) VALUES (1)")
-    count = 0
+    rows_read = 0
     batch: list[tuple[str]] = []
 
     def add_msn(value: Any) -> None:
-        nonlocal count
+        nonlocal rows_read
         msn = clean_key(value)
         if msn:
             batch.append((msn,))
-            count += 1
+            rows_read += 1
             if len(batch) >= BATCH_SIZE:
                 db.executemany("INSERT OR IGNORE INTO hes_billing(msn) VALUES (?)", batch)
                 batch.clear()
 
-    if source_type == "workbook":
-        if source_path.suffix.lower() == ".xlsb":
-            try:
-                from pyxlsb import open_workbook as open_xlsb
-            except ImportError as exc:
-                raise SystemExit(
-                    "Missing dependency for HES Billing .xlsb: install it with "
-                    "'python -m pip install pyxlsb'"
-                ) from exc
-            with open_xlsb(str(source_path)) as wb:
-                sheet_name = wb.sheets[0]
-                with wb.get_sheet(sheet_name) as ws:
-                    rows = ws.rows()
-                    header_row = next(rows, [])
-                    headers = [safe_text(cell.v) for cell in header_row]
-                    msn_index = next((i for i, h in enumerate(headers) if clean_header(h) == "msn"), None)
-                    if msn_index is None:
-                        raise ValueError(f"MSN column not found in HES Billing workbook: {source_path.name}")
-                    for row in rows:
-                        if msn_index < len(row):
-                            add_msn(row[msn_index].v)
-        else:
-            wb = load_workbook(source_path, read_only=True, data_only=True)
-            try:
-                ws = wb[wb.sheetnames[0]]
-                rows = ws.iter_rows(values_only=True)
-                header_row = next(rows, ())
-                msn_index = next((i for i, h in enumerate(header_row) if clean_header(h) == "msn"), None)
-                if msn_index is None:
-                    raise ValueError(f"MSN column not found in HES Billing workbook: {source_path.name}")
-                for row in rows:
-                    if msn_index < len(row):
-                        add_msn(row[msn_index])
-            finally:
-                wb.close()
-    else:
-        with zipfile.ZipFile(source_path, "r") as archive:
-            members = [
-                name for name in archive.namelist()
-                if name.lower().endswith(".csv") and not name.endswith("/")
-            ]
-            for member in members:
-                with archive.open(member, "r") as raw:
-                    text_stream = io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace", newline="")
-                    reader = csv.DictReader(text_stream)
+    aliases = ("MSN", "Meter Serial No", "Meter Serial Number", "Present MSN", "New MSN")
+
+    def msn_header(headers):
+        hm = make_header_map(headers)
+        return next((hm.get(clean_header(a)) for a in aliases if hm.get(clean_header(a))), None)
+
+    for source_type, source_path in sources:
+        log(f"[HES BILLING] Reading {source_type}: {source_path.name}")
+        try:
+            if source_type == "workbook":
+                if source_path.suffix.lower() == ".xlsb":
+                    try:
+                        from pyxlsb import open_workbook as open_xlsb
+                    except ImportError as exc:
+                        raise SystemExit("Missing dependency for HES Billing .xlsb: install with 'pip install pyxlsb'") from exc
+                    with open_xlsb(str(source_path)) as wb:
+                        sheet_name = wb.sheets[0]
+                        with wb.get_sheet(sheet_name) as ws:
+                            rows = ws.rows()
+                            header_row = next(rows, [])
+                            headers = [safe_text(cell.v) for cell in header_row]
+                            header = msn_header(headers)
+                            if not header:
+                                log(f"[WARNING] No MSN column in {source_path.name}")
+                                continue
+                            idx = headers.index(header)
+                            for row in rows:
+                                if idx < len(row):
+                                    add_msn(row[idx].v)
+                else:
+                    wb = load_workbook(source_path, read_only=True, data_only=True, keep_links=False)
+                    try:
+                        ws = wb[wb.sheetnames[0]]
+                        rows = ws.iter_rows(values_only=True)
+                        headers = [safe_text(x) for x in next(rows, ())]
+                        header = msn_header(headers)
+                        if not header:
+                            log(f"[WARNING] No MSN column in {source_path.name}")
+                            continue
+                        idx = headers.index(header)
+                        for row in rows:
+                            if idx < len(row):
+                                add_msn(row[idx])
+                    finally:
+                        wb.close()
+
+            elif source_type == "csv":
+                with source_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+                    reader = csv.DictReader(f)
                     if not reader.fieldnames:
+                        log(f"[WARNING] Empty HES Billing CSV: {source_path.name}")
                         continue
-                    hmap = make_header_map(reader.fieldnames)
-                    msn_header = hmap.get("msn")
-                    if not msn_header:
+                    hm = make_header_map(reader.fieldnames)
+                    header = msn_header(reader.fieldnames)
+                    if not header:
+                        log(f"[WARNING] No MSN column in {source_path.name}")
                         continue
                     for row in reader:
-                        add_msn(row.get(msn_header, ""))
-                    try:
-                        text_stream.detach()
-                    except Exception:
-                        pass
+                        add_msn(row.get(header, ""))
+
+            elif source_type == "zip":
+                with zipfile.ZipFile(source_path, "r") as archive:
+                    usable = False
+                    for member in archive.namelist():
+                        if not member.lower().endswith(".csv") or member.endswith("/"):
+                            continue
+                        with archive.open(member, "r") as raw:
+                            text_stream = io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace", newline="")
+                            reader = csv.DictReader(text_stream)
+                            if not reader.fieldnames:
+                                continue
+                            header = msn_header(reader.fieldnames)
+                            if not header:
+                                continue
+                            usable = True
+                            for row in reader:
+                                add_msn(row.get(header, ""))
+                            try:
+                                text_stream.detach()
+                            except Exception:
+                                pass
+                    if not usable:
+                        log(f"[WARNING] No CSV with an MSN column in {source_path.name}")
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            log(f"[WARNING] Could not read HES Billing source {source_path.name}: {exc}")
 
     if batch:
         db.executemany("INSERT OR IGNORE INTO hes_billing(msn) VALUES (?)", batch)
@@ -1028,7 +1010,7 @@ def load_hes_billing(db: sqlite3.Connection) -> int:
     db.execute("CREATE INDEX IF NOT EXISTS idx_hes_billing_msn ON hes_billing(msn)")
     db.commit()
     unique_count = db.execute("SELECT COUNT(*) FROM hes_billing").fetchone()[0]
-    log(f"[HES BILLING] {unique_count:,} unique MSNs indexed")
+    log(f"[HES BILLING] {len(sources):,} source(s), {rows_read:,} rows read, {unique_count:,} unique MSNs indexed")
     return unique_count
 
 

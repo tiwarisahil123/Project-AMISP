@@ -4,6 +4,9 @@ import csv
 import io
 import json
 import os
+import hashlib
+import hmac
+import secrets
 import re
 import shutil
 import subprocess
@@ -21,13 +24,13 @@ from openpyxl import Workbook, load_workbook
 BASE_DIR = Path(__file__).resolve().parent
 ENGINE_DIR = BASE_DIR / "engine"
 
-# Local runs default to the project folder. On Render, set
-# METER_TRACKER_DATA_DIR=/var/data and attach a persistent disk at /var/data.
+# Local default: project folder. Render Free: /tmp (ephemeral). Paid Render: /var/data (persistent disk).
 DATA_DIR = Path(os.environ.get("METER_TRACKER_DATA_DIR", str(BASE_DIR))).expanduser()
 JOBS_DIR = DATA_DIR / "jobs"
 OUTPUTS_DIR = DATA_DIR / "outputs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+UPLOAD_LIMIT_MB = int(os.environ.get("METER_TRACKER_UPLOAD_LIMIT_MB", "2048"))
 
 st.set_page_config(
     page_title="Meter Billing Tracker",
@@ -66,7 +69,32 @@ def safe_name(name: str) -> str:
     name = re.sub(r"[^A-Za-z0-9._ -]+", "_", name).strip(" .")
     return name or f"upload_{uuid.uuid4().hex[:8]}"
 
+def is_live_uploaded_file(item) -> bool:
+    """Return True only for a current Streamlit UploadedFile, not DeletedFile placeholders.
+
+    Streamlit may leave DeletedFile sentinels in widget state after a user removes
+    an upload. Those sentinels do not expose `.name`, `.read` or `.seek` like a
+    live UploadedFile, and must never reach display or processing code.
+    """
+    try:
+        name = getattr(item, "name", None)
+        read_method = getattr(item, "read", None)
+        seek_method = getattr(item, "seek", None)
+        return isinstance(name, str) and bool(name.strip()) and callable(read_method) and callable(seek_method)
+    except Exception:
+        return False
+
+
+def live_uploaded_files(value) -> list:
+    """Normalize one/many Streamlit uploads and discard deleted/invalid sentinels."""
+    if value is None:
+        return []
+    candidates = value if isinstance(value, (list, tuple)) else [value]
+    return [item for item in candidates if is_live_uploaded_file(item)]
+
 def save_uploaded(uploaded, destination: Path) -> Path:
+    if not is_live_uploaded_file(uploaded):
+        raise ValueError("An uploaded file was removed or expired. Please reselect it and try again.")
     destination.parent.mkdir(parents=True, exist_ok=True)
     uploaded.seek(0)
     with destination.open("wb") as f:
@@ -105,7 +133,7 @@ def create_airtel_inventory(uploads: list, input_dir: Path, log_lines: list[str]
     ws_out.append(["SIM_NO"])
     total = 0
 
-    for uploaded in uploads or []:
+    for uploaded in live_uploaded_files(uploads):
         name = safe_name(uploaded.name)
         suffix = Path(name).suffix.lower()
         try:
@@ -153,28 +181,14 @@ def create_airtel_inventory(uploads: list, input_dir: Path, log_lines: list[str]
         log_lines.append("[WARNING] No Airtel SIM identifiers were loaded. Nonblank SIMs may fall back to Jio classification.")
 
 def get_uploads():
-    """Return categorized uploads from the Streamlit widgets."""
-    values = {
-        "mi_consumer": st.session_state.get("mi_consumer", []),
-        "mi_dtr": st.session_state.get("mi_dtr", []),
-        "mi_feeder": st.session_state.get("mi_feeder", []),
-        "sm_to_sm": st.session_state.get("sm_to_sm", []),
-        "hes_comm": st.session_state.get("hes_comm", []),
-        "hes_billing": st.session_state.get("hes_billing"),
-        "mdm_consumer": st.session_state.get("mdm_consumer", []),
-        "mdm_dtr": st.session_state.get("mdm_dtr", []),
-        "mdm_feeder": st.session_state.get("mdm_feeder", []),
-        "mdm_billing": st.session_state.get("mdm_billing", []),
-        "billing_push": st.session_state.get("billing_push", []),
-        "compl_consumer": st.session_state.get("compl_consumer", []),
-        "compl_dtr": st.session_state.get("compl_dtr", []),
-        "compl_feeder": st.session_state.get("compl_feeder", []),
-        "sat": st.session_state.get("sat", []),
-        "pd": st.session_state.get("pd", []),
-        "tdpd": st.session_state.get("tdpd", []),
-        "airtel": st.session_state.get("airtel", []),
-    }
-    return values
+    """Return only live UploadedFile objects; ignore Streamlit DeletedFile sentinels."""
+    keys = (
+        "mi_consumer", "mi_dtr", "mi_feeder", "sm_to_sm", "hes_comm", "hes_billing",
+        "mdm_consumer", "mdm_dtr", "mdm_feeder", "mdm_billing", "billing_push",
+        "compl_consumer", "compl_dtr", "compl_feeder", "sat", "pd", "tdpd", "airtel",
+    )
+    return {key: live_uploaded_files(st.session_state.get(key)) for key in keys}
+
 
 def iter_billing_push_records(path: Path, log_lines: list[str]) -> list[dict]:
     """Read billing-push CSV/XLSX records, including CSV members in ZIP files."""
@@ -321,7 +335,7 @@ def execute_job(uploads: dict, log_placeholder=None) -> tuple[str, Path, list[st
     saved_manifest = []
 
     def save_group(items, prefix, group, ext_filter=None):
-        for idx, item in enumerate(items or [], start=1):
+        for idx, item in enumerate(live_uploaded_files(items), start=1):
             original = safe_name(item.name)
             suffix = Path(original).suffix.lower()
             if ext_filter and suffix not in ext_filter:
@@ -338,29 +352,11 @@ def execute_job(uploads: dict, log_placeholder=None) -> tuple[str, Path, list[st
     save_group(uploads["mi_feeder"], "Feeder MI Status Report", "MI Feeder", {".zip", ".csv", ".xlsx"})
     save_group(uploads["sm_to_sm"], "SM to SM", "SM to SM", {".zip", ".csv", ".xlsx"})
     save_group(uploads["hes_comm"], "HES Communication", "HES Communication", {".xlsx", ".xlsm"})
-    # HES Billing is a single source in the current Code 2 engine.
-    # The engine accepts workbook files or a ZIP containing CSV exports; wrap a
-    # directly uploaded CSV in a ZIP so it follows the existing loader path.
-    if uploads["hes_billing"]:
-        item = uploads["hes_billing"]
-        original = safe_name(item.name)
-        suffix = Path(original).suffix.lower()
-        if suffix == ".csv":
-            destination = input_dir / "HES Billing Data.zip"
-            item.seek(0)
-            with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
-                with archive.open("HES_Billing_Data.csv", "w") as member:
-                    shutil.copyfileobj(item, member, length=8 * 1024 * 1024)
-            item.seek(0)
-        elif suffix in {".zip", ".xlsx", ".xlsb", ".xlsm"}:
-            destination = input_dir / f"HES Billing__{original}"
-            save_uploaded(item, destination)
-        else:
-            log_lines.append(f"[WARNING] Unsupported HES Billing file: {original}")
-            destination = None
-        if destination is not None:
-            saved_manifest.append({"group": "HES Billing", "original_name": original, "saved_as": destination.name})
-            log_lines.append(f"[UPLOAD] HES Billing: {original}")
+    # Multiple HES Billing sources are combined by the Code 2 loader.
+    save_group(
+        uploads["hes_billing"], "HES Billing", "HES Billing",
+        {".zip", ".csv", ".xlsx", ".xlsb", ".xlsm"}
+    )
     save_group(uploads["mdm_consumer"], "Master Information", "MDM Consumer", {".zip", ".csv", ".xlsx"})
     save_group(uploads["mdm_dtr"], "DTR Information", "MDM DTR", {".zip", ".csv", ".xlsx"})
     save_group(uploads["mdm_feeder"], "Feeder Master Information", "MDM Feeder", {".zip", ".csv", ".xlsx"})
@@ -372,7 +368,7 @@ def execute_job(uploads: dict, log_placeholder=None) -> tuple[str, Path, list[st
     save_group(uploads["pd"], "PD Master", "PD", {".zip", ".csv", ".xlsx"})
     save_group(uploads["tdpd"], "TD PD", "TD-PD", {".zip", ".csv", ".xlsx"})
 
-    for idx, item in enumerate(uploads["billing_push"] or [], start=1):
+    for idx, item in enumerate(live_uploaded_files(uploads["billing_push"]), start=1):
         original = safe_name(item.name)
         destination = push_dir / f"{idx:02d}__{original}"
         save_uploaded(item, destination)
@@ -386,6 +382,28 @@ def execute_job(uploads: dict, log_placeholder=None) -> tuple[str, Path, list[st
         raise ValueError("MI Report is required. Upload at least one Consumer, DTR or Feeder MI report.")
 
     (job_dir / "upload_manifest.json").write_text(json.dumps(saved_manifest, indent=2), encoding="utf-8")
+
+    # Auto-inventory supplied source groups. Code 1 consolidates all matching files;
+    # missing optional groups are stubbed with header-only masters for Code 2.
+    group_counts = {}
+    for item in saved_manifest:
+        group_counts[item["group"]] = group_counts.get(item["group"], 0) + 1
+    log_lines.append("[AUTO-DETECT] Uploaded source inventory:")
+    for group, count in sorted(group_counts.items()):
+        log_lines.append(f"  - {group}: {count} file(s)")
+    missing_optional = [
+        label for key, label in (
+            ("sm_to_sm", "SM to SM"), ("hes_comm", "HES Communication"),
+            ("hes_billing", "HES Billing"), ("mdm_consumer", "Consumer MDM"),
+            ("mdm_dtr", "DTR MDM"), ("mdm_feeder", "Feeder MDM"),
+            ("mdm_billing", "MDM Billing"), ("billing_push", "Billing Push"),
+            ("compl_consumer", "Consumer Complaints"), ("compl_dtr", "DTR Complaints"),
+            ("compl_feeder", "Feeder Complaints"), ("sat", "SAT Master"),
+            ("pd", "PD Master"), ("tdpd", "TD-PD"),
+        ) if not uploads.get(key)
+    ]
+    if missing_optional:
+        log_lines.append("[AUTO-DETECT] Optional groups not supplied: " + ", ".join(missing_optional))
 
     # Place the engine files beside Input/Output, since the scripts resolve paths from __file__.
     shutil.copy2(ENGINE_DIR / "Code_1_Source_Consolidation.py", job_dir / "Code_1_Source_Consolidation.py")
@@ -427,7 +445,20 @@ def execute_job(uploads: dict, log_placeholder=None) -> tuple[str, Path, list[st
     summary = output_dir / "Final" / "Part2_Summary.csv"
     log_file = job_dir / "processing.log"
     log_file.write_text("\n".join(log_lines), encoding="utf-8")
-    return job_id, final_csv, log_lines
+
+    # Share access is per-job: another user needs both the Job ID and this key.
+    access_key = secrets.token_urlsafe(24)
+    access_metadata = {
+        "job_id": job_id,
+        "status": "complete",
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "access_key_sha256": hashlib.sha256(access_key.encode("utf-8")).hexdigest(),
+    }
+    (job_dir / "download_access.json").write_text(
+        json.dumps(access_metadata, indent=2), encoding="utf-8"
+    )
+    log_lines.append("[DOWNLOAD] Secure per-job download key generated.")
+    return job_id, final_csv, log_lines, access_key
 
 def make_output_zip(job_id: str) -> Path:
     job_dir = JOBS_DIR / job_id
@@ -446,6 +477,107 @@ def make_output_zip(job_id: str) -> Path:
     return zip_path
 
 
+def safe_job_dir(job_id: str) -> Path | None:
+    if not re.fullmatch(r"\d{8}_\d{6}_[a-f0-9]{6}", str(job_id or "")):
+        return None
+    candidate = (JOBS_DIR / job_id).resolve()
+    try:
+        candidate.relative_to(JOBS_DIR.resolve())
+    except ValueError:
+        return None
+    return candidate if candidate.is_dir() else None
+
+
+def verify_job_access(job_id: str, access_key: str) -> tuple[bool, str]:
+    job_dir = safe_job_dir(job_id)
+    if not job_dir:
+        return False, "Job ID was not found."
+    meta_file = job_dir / "download_access.json"
+    if not meta_file.exists():
+        return False, "No share key is available for this report."
+    try:
+        metadata = json.loads(meta_file.read_text(encoding="utf-8"))
+    except Exception:
+        return False, "Download metadata is unreadable."
+    supplied_hash = hashlib.sha256(str(access_key or "").encode("utf-8")).hexdigest()
+    stored_hash = str(metadata.get("access_key_sha256", ""))
+    if metadata.get("status") != "complete" or not stored_hash or not hmac.compare_digest(supplied_hash, stored_hash):
+        return False, "Invalid Job ID or download key."
+    final_csv = job_dir / "Output" / "Final" / "Final_MI_Master.csv"
+    zip_file = OUTPUTS_DIR / f"Meter_Billing_Tracker_{job_id}.zip"
+    if not final_csv.exists() and not zip_file.exists():
+        return False, "Report files are no longer available on this Render instance."
+    return True, ""
+
+
+def deferred_file(path: Path):
+    def _open_file():
+        return path.open("rb")
+    return _open_file
+
+
+def render_job_downloads(job_id: str, access_key: str, widget_prefix: str):
+    ok, reason = verify_job_access(job_id, access_key)
+    if not ok:
+        st.error(reason)
+        return
+    job_dir = safe_job_dir(job_id)
+    final_csv = job_dir / "Output" / "Final" / "Final_MI_Master.csv"
+    zip_file = OUTPUTS_DIR / f"Meter_Billing_Tracker_{job_id}.zip"
+    st.success(f"Report ready · Job ID: {job_id}")
+    c1, c2 = st.columns(2, gap="medium")
+    with c1:
+        if final_csv.exists():
+            st.download_button(
+                "⬇ Download Final MI Master CSV",
+                data=deferred_file(final_csv),
+                file_name="Final_MI_Master.csv",
+                mime="text/csv",
+                key=f"{widget_prefix}_csv_{job_id}",
+                on_click="ignore",
+                use_container_width=True,
+                help=f"File size: {final_csv.stat().st_size / (1024*1024):,.1f} MB",
+            )
+    with c2:
+        if zip_file.exists():
+            st.download_button(
+                "⬇ Download Complete Output ZIP",
+                data=deferred_file(zip_file),
+                file_name=zip_file.name,
+                mime="application/zip",
+                key=f"{widget_prefix}_zip_{job_id}",
+                on_click="ignore",
+                use_container_width=True,
+                help=f"File size: {zip_file.stat().st_size / (1024*1024):,.1f} MB",
+            )
+
+
+def render_shared_download_center():
+    st.divider()
+    st.markdown("<div class='section-heading'>Download a shared report</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-copy'>Enter the Job ID and Download Key shared by the report creator.</div>", unsafe_allow_html=True)
+    with st.form("shared_report_download_form", clear_on_submit=False):
+        c1, c2 = st.columns(2, gap="medium")
+        with c1:
+            shared_job_id = st.text_input("Job ID", placeholder="20261218_123456_a1b2c3")
+        with c2:
+            shared_key = st.text_input("Download Key", type="password", placeholder="Paste shared key")
+        submitted = st.form_submit_button("Find report", use_container_width=True)
+    if submitted:
+        ok, reason = verify_job_access(shared_job_id.strip(), shared_key.strip())
+        if ok:
+            st.session_state["shared_download_job_id"] = shared_job_id.strip()
+            st.session_state["shared_download_key"] = shared_key.strip()
+        else:
+            st.session_state.pop("shared_download_job_id", None)
+            st.session_state.pop("shared_download_key", None)
+            st.error(reason)
+    job_id = st.session_state.get("shared_download_job_id")
+    key = st.session_state.get("shared_download_key")
+    if job_id and key:
+        render_job_downloads(job_id, key, "shared")
+
+
 def upload_widget(label: str, key: str, file_types: list[str], multiple: bool = True, help_text: str | None = None):
     files = st.file_uploader(
         label,
@@ -453,8 +585,10 @@ def upload_widget(label: str, key: str, file_types: list[str], multiple: bool = 
         accept_multiple_files=multiple,
         key=key,
         help=help_text,
+        max_upload_size=UPLOAD_LIMIT_MB,
     )
-    count = len(files) if isinstance(files, list) else (1 if files else 0)
+    files = live_uploaded_files(files)
+    count = len(files)
     if count:
         st.caption(f"✓ {count} file{'s' if count != 1 else ''} selected")
     else:
@@ -656,6 +790,7 @@ with st.sidebar:
     st.caption("Local version · Add authentication before public deployment.")
 
 st.markdown("<div class='section-heading'>Upload your reports</div>", unsafe_allow_html=True)
+st.caption("Removed or expired upload entries are ignored automatically. Re-select any file that shows as no longer available.")
 st.markdown(
     "<div class='section-copy'>Select one or more files in each section. "
     "You can upload Consumer, DTR and Feeder reports together.</div>",
@@ -694,7 +829,7 @@ with tab_enrichment:
     left, right = st.columns(2, gap="large")
     with left:
         upload_card("HES Billing", "Upload the billing workbook or Schedule ZIP. One source is used by the current engine.")
-        upload_widget("HES Billing source", "hes_billing", ["xlsx", "xlsb", "xlsm", "zip", "csv"], multiple=False)
+        upload_widget("HES Billing sources", "hes_billing", ["xlsx", "xlsb", "xlsm", "zip", "csv"], multiple=True)
         st.write("")
         upload_card("MDM Billing", "Optional billing source files consolidated by Code 1.")
         upload_widget("MDM Billing files", "mdm_billing", ["zip", "csv", "xlsx"])
@@ -733,6 +868,7 @@ mi_count = sum(len(uploads[k] or []) for k in ("mi_consumer", "mi_dtr", "mi_feed
 total_count = selected_file_total(uploads)
 hes_count = len(uploads["hes_comm"] or [])
 
+st.info(f"Multiple files are supported. Per-file uploader limit: {UPLOAD_LIMIT_MB:,} MB. Actual total processing capacity depends on Render RAM, CPU and storage.")
 st.markdown("<div class='section-heading'>Ready to generate?</div>", unsafe_allow_html=True)
 st.markdown(
     "<div class='section-copy'>Review your selected files, then run the consolidation and Final MI Master generation.</div>",
@@ -756,7 +892,7 @@ with st.expander("Review selected files", expanded=False):
     }
     for key, label in group_labels.items():
         value = uploads.get(key)
-        files = value if isinstance(value, list) else ([value] if value else [])
+        files = live_uploaded_files(value)
         if files:
             has_any = True
             st.markdown(f"**{label}**")
@@ -784,12 +920,13 @@ if generate:
         with st.status("Preparing and processing reports…", expanded=True) as status:
             st.write("Saving uploaded files into an isolated job folder.")
             live_log = st.empty()
-            job_id, final_csv, logs = execute_job(uploads, live_log)
+            job_id, final_csv, logs, access_key = execute_job(uploads, live_log)
             zip_path = make_output_zip(job_id)
             status.update(label="Report generated successfully", state="complete", expanded=False)
         st.session_state["last_job_id"] = job_id
         st.session_state["last_final_csv"] = str(final_csv)
         st.session_state["last_zip"] = str(zip_path)
+        st.session_state["last_job_access_key"] = access_key
         st.success(f"Generated Final MI Master for job {job_id}")
     except Exception as exc:
         st.error(str(exc))
@@ -802,34 +939,25 @@ if generate:
 last_job_id = st.session_state.get("last_job_id")
 if last_job_id:
     final_path = Path(st.session_state.get("last_final_csv", ""))
-    zip_path = Path(st.session_state.get("last_zip", ""))
+    access_key = st.session_state.get("last_job_access_key", "")
     if final_path.exists():
         st.divider()
         st.markdown("<div class='section-heading'>Generated reports</div>", unsafe_allow_html=True)
         st.caption(f"Job ID: {last_job_id}")
-        col_a, col_b = st.columns(2, gap="medium")
-        with col_a:
-            with final_path.open("rb") as f:
-                st.download_button(
-                    "⬇ Download Final MI Master CSV",
-                    data=f.read(),
-                    file_name="Final_MI_Master.csv",
-                    mime="text/csv",
-                    use_container_width=True,
-                )
-        with col_b:
-            if zip_path.exists():
-                with zip_path.open("rb") as f:
-                    st.download_button(
-                        "⬇ Download Complete Output ZIP",
-                        data=f.read(),
-                        file_name=zip_path.name,
-                        mime="application/zip",
-                        use_container_width=True,
-                    )
+        render_job_downloads(last_job_id, access_key, "owner")
+        with st.expander("Share this report with another user", expanded=True):
+            st.write("Share both values with the colleague who needs to download this report.")
+            ca, cb = st.columns(2, gap="medium")
+            with ca:
+                st.text_input("Share Job ID", value=last_job_id, disabled=True, key=f"share_job_{last_job_id}")
+            with cb:
+                st.text_input("Share Download Key", value=access_key, disabled=True, key=f"share_key_{last_job_id}")
+            st.warning("Treat the Download Key like a password. Anyone with both values can download this report.")
         log_path = JOBS_DIR / last_job_id / "processing.log"
         if log_path.exists():
             with st.expander("View processing log"):
                 st.code(log_path.read_text(encoding="utf-8", errors="replace"), language="text")
+
+render_shared_download_center()
 
 st.markdown("<div class='footer-note'>Meter Billing Tracker · Streamlit Local Edition · Powered by Code 1 + Code 2</div>", unsafe_allow_html=True)
