@@ -1,0 +1,143 @@
+[UPLOAD] MI Consumer: Consumer Consolidated MI2026-12-17 08-00_736155_20261217_081639.zip
+[UPLOAD] MI DTR: DTR MI Status Report - Total MI Done2026-12-17 08-00_736143_20261217_080622.zip
+[UPLOAD] MI Feeder: Feeder MI Status Report - Total MI Done2026-12-17 08-00_736144_20261217_080634.zip
+[UPLOAD] SM to SM: DTR DTR SM To SM Report2026-12-17 08-00_736159_20261217_081952.zip
+[UPLOAD] SM to SM: Feeder Feeder SM To SM Report2026-12-17 08-00_736160_20261217_080609.zip
+[UPLOAD] SM to SM: SM TO SM MI Status Report - Total MI Done2026-12-17 08-00_736146_20261217_080309.zip
+[UPLOAD] HES Communication: HES 17.12.26.xlsx
+[UPLOAD] HES Billing: HES Billing Data 16th Dec.xlsb
+[UPLOAD] MDM Consumer: 139405.zip
+[UPLOAD] MDM DTR: 139436.zip
+[UPLOAD] MDM Feeder: 139420.zip
+[UPLOAD] MDM Billing: 139421.zip
+[UPLOAD] MDM Billing: 139425.zip
+[UPLOAD] MDM Billing: 139427.zip
+[UPLOAD] MDM Billing: 139429.zip
+[UPLOAD] MDM Billing: 139438.zip
+[UPLOAD] MDM Billing: 139441.zip
+[UPLOAD] Complaints Consumer: Consumer Consumer Complaint Report2026-12-17 08-00_736156_20261217_081921.zip
+[UPLOAD] Complaints DTR: DTR DTR Complaint Report2026-12-17 08-00_736157_20261217_081939.zip
+[UPLOAD] Complaints Feeder: Feeder Feeder Complaint Report2026-12-17 08-00_736158_20261217_081951.zip
+[UPLOAD] SAT: 139430.zip
+[UPLOAD] PD: 139419.zip
+[UPLOAD] TD-PD: TD-PD Marked by OandM Field Installer_736227_20261217_105818.zip
+[AIRTEL] Combined inventory rows written: 15,000
+=== CODE 1: SOURCE CONSOLIDATION ===
+[RUN] Code 1 - Source Consolidation
+
+============================================================
+CODE 1 - SOURCE DATA CONSOLIDATION
+============================================================
+Input : C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Input
+Output: C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Output\Consolidated
+
+Recognized source files: 22
+
+[1/2] Reading source headers...
+  BILLING: 6 source file(s)
+  COMPLAINTS: 3 source file(s)
+  MDM: 3 source file(s)
+  MI: 4 source file(s)
+  PD: 1 source file(s)
+  SAT: 1 source file(s)
+  SM_TO_SM: 3 source file(s)
+  TD_PD: 1 source file(s)
+
+[2/2] Consolidating source groups...
+  -> DTR Information__01__139436.zip!DTR Information_139436_batch1.xlsx | 23 columns
+     rows written: 74,558
+  -> Feeder Master Information__01__139420.zip!Feeder Master Information_139420_batch1.xlsx | 23 columns
+     rows written: 20,907
+  -> Master Information__01__139405.zip!Master Information_139405_batch1.xlsx | 41 columns
+     rows written: 800,466
+[DONE] MDM_Master.csv: 895,931 rows from 3 file(s)
+
+  -> Monthly Billing Data__01__139421.zip!Monthly Billing Data_139421_batch1.xlsx | 67 columns
+     rows written: 658,088
+  -> Monthly Billing Data__02__139425.zip!Monthly Billing Data_139425_batch1.xlsx | 67 columns
+     rows written: 86,066
+  -> Monthly Billing Data__03__139427.zip!Monthly Billing Data_139427_batch1.xlsx | 67 columns
+     rows written: 1,838
+  -> Monthly Billing Data__04__139429.zip!Monthly Billing Data_139429_batch1.xlsx | 67 columns
+     rows written: 1
+  -> Monthly Billing Data__05__139438.zip!Monthly Billing Data_139438_batch1.xlsx | 42 columns
+     rows written: 43,450
+  -> Monthly Billing Data__06__139441.zip!Monthly Billing Data_139441_batch1.xlsx | 42 columns
+     rows written: 9,063
+[DONE] Billing_Master.csv: 798,506 rows from 6 file(s)
+
+  -> PD Master__01__139419.zip!PD Master Information_139419_batch1.xlsx | 22 columns
+     rows written: 4,976
+[DONE] PD_Master.csv: 4,976 rows from 1 file(s)
+
+  -> SAT Master__01__139430.zip!SAT Meter Master_139430_batch1.xlsx | 10 columns
+     rows written: 592,862
+[DONE] SAT_Master.csv: 592,862 rows from 1 file(s)
+
+  -> Consumer Consolidated MI__01__Consumer Consolidated MI2026-12-17 08-00_736155_20261217_081639.zip!Consumer Consolidated MI2026-12-17 08-00_736155_batch1.csv | 147 columns
+     rows written: 700,000
+  -> Consumer Consolidated MI__01__Consumer Consolidated MI2026-12-17 08-00_736155_20261217_081639.zip!Consumer Consolidated MI2026-12-17 08-00_736155_batch2.csv | 147 columns
+     rows written: 123,847
+  -> DTR MI Status Report__01__DTR MI Status Report - Total MI Done2026-12-17 08-00_736143_20261217_080622.zip!DTR MI Status Report - Total MI Done2026-12-17 08-00_736143_batch1.csv | 72 columns
+     rows written: 63,714
+  -> Feeder MI Status Report__01__Feeder MI Status Report - Total MI Done2026-12-17 08-00_736144_20261217_080634.zip!Feeder MI Status Report - Total MI Done2026-12-17 08-00_736144_batch1.csv | 76 columns
+     rows written: 9,367
+[DONE] MI_Master.csv: 896,928 rows from 4 file(s)
+
+  -> SM to SM__01__DTR DTR SM To SM Report2026-12-17 08-00_736159_20261217_081952.zip!DTR DTR SM To SM Report2026-12-17 08-00_736159_batch1.csv | 37 columns
+     rows written: 2
+  -> SM to SM__02__Feeder Feeder SM To SM Report2026-12-17 08-00_736160_20261217_080609.zip!Feeder Feeder SM To SM Report2026-12-17 08-00_736160_batch1.csv | 33 columns
+     rows written: 27
+  -> SM to SM__03__SM TO SM MI Status Report - Total MI Done2026-12-17 08-00_736146_20261217_080309.zip!SM TO SM MI Status Report - Total MI Done2026-12-17 08-00_736146_batch1.csv | 81 columns
+     rows written: 12,097
+[DONE] SM_to_SM_Master.csv: 12,126 rows from 3 file(s)
+
+  -> Consumer Complaint Report__01__Consumer Consumer Complaint Report2026-12-17 08-00_736156_20261217_081921.zip!Consumer Consumer Complaint Report2026-12-17 08-00_736156_batch1.csv | 60 columns
+     rows written: 516,649
+  -> DTR Complaint Report__01__DTR DTR Complaint Report2026-12-17 08-00_736157_20261217_081939.zip!DTR DTR Complaint Report2026-12-17 08-00_736157_batch1.csv | 43 columns
+     rows written: 37,995
+  -> Feeder Complaint Report__01__Feeder Feeder Complaint Report2026-12-17 08-00_736158_20261217_081951.zip!Feeder Feeder Complaint Report2026-12-17 08-00_736158_batch1.csv | 42 columns
+     rows written: 10,175
+[DONE] Combined_Complaints.csv: 564,819 rows from 3 file(s)
+
+  -> TD PD__01__TD-PD Marked by OandM Field Installer_736227_20261217_105818.zip!TD-PD Marked by OandM Field Installer_736227_batch1.csv | 38 columns
+     rows written: 35,773
+[DONE] TD_PD_Master.csv: 35,773 rows from 1 file(s)
+
+
+============================================================
+ALL AVAILABLE SOURCE GROUPS CONSOLIDATED SUCCESSFULLY
+Summary: C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Output\Consolidated\Consolidation_Summary.csv
+HES workbook was left untouched for Code 2.
+============================================================
+
+=== CODE 2: FINAL MI MASTER ===
+[RUN] Code 2 - Final MI Master
+Traceback (most recent call last):
+  File "C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Code_2_Final_MI_Master.py", line 1712, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Code_2_Final_MI_Master.py", line 1671, in main
+    log("\U0001f680 Code 2 - Final MI Master Generation started")
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Code_2_Final_MI_Master.py", line 128, in log
+    print(message, flush=True)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\U0001f680' in position 0: character maps to <undefined>
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Code_2_Final_MI_Master.py", line 1717, in <module>
+    log(f"\n\u274c ERROR: {exc}")
+    ~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Sahil Tiwari\Desktop\Personal\Meter_Billing_Tracker_Streamlit\jobs\20261218_113114_9b5413\Code_2_Final_MI_Master.py", line 128, in log
+    print(message, flush=True)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u274c' in position 2: character maps to <undefined>
