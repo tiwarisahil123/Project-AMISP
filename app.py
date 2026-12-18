@@ -20,8 +20,14 @@ from openpyxl import Workbook, load_workbook
 
 BASE_DIR = Path(__file__).resolve().parent
 ENGINE_DIR = BASE_DIR / "engine"
-JOBS_DIR = BASE_DIR / "jobs"
-OUTPUTS_DIR = BASE_DIR / "outputs"
+
+# Local runs default to the project folder. On Render, set
+# METER_TRACKER_DATA_DIR=/var/data and attach a persistent disk at /var/data.
+DATA_DIR = Path(os.environ.get("METER_TRACKER_DATA_DIR", str(BASE_DIR))).expanduser()
+JOBS_DIR = DATA_DIR / "jobs"
+OUTPUTS_DIR = DATA_DIR / "outputs"
+JOBS_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
 st.set_page_config(
     page_title="Meter Billing Tracker",

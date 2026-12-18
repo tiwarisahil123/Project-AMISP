@@ -104,3 +104,18 @@ The app creates a ZIP download containing the report and summaries.
 ## Data safety
 
 Uploads and generated data are stored in `jobs/` and `outputs/`. These folders are in `.gitignore`; do not commit operational meter, consumer or HES data to a public repository. Back up and delete job data according to your organization's data-retention policy.
+
+
+## Deploy on Render
+
+Create a **Python Web Service** connected to this GitHub repository.
+
+- Root Directory: leave blank if `app.py` and `requirements.txt` are in the repository root.
+- Build Command: `pip install -r requirements.txt`
+- Start Command: `python -m streamlit run app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true`
+- Add environment variable: `METER_TRACKER_DATA_DIR=/var/data`
+- Attach a persistent disk with mount path `/var/data` (requires a paid web service plan).
+
+The app stores job uploads, generated reports and output ZIPs below the configured data directory. For local Windows runs, no environment variable is required; the app uses the project folder's `jobs/` and `outputs/` directories.
+
+Do not use a Free Render instance for live operational uploads: free services have ephemeral filesystems and cannot attach persistent disks. The project includes large HES processing; select a service plan with enough RAM and disk capacity for your actual report sizes.
